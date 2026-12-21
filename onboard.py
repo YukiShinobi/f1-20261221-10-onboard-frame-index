@@ -1,83 +1,13 @@
 """Locate a pair of corner clips and compare observed driver inputs at entry."""
 import argparse
 import csv
-from dataclasses import dataclass
 from fractions import Fraction
 import json
 import math
 from pathlib import Path
-import re
 
+from clockmap import Track, integer
 from render import render_pair
-
-
-def integer(x, label, low=0, high=10**12):
-    if type(x) is not int or not low <= x <= high:
-        raise ValueError(f"invalid {label}")
-    return x
-
-
-def pair(value):
-    if not isinstance(value, list) or len(value) != 2:
-        raise ValueError("expected a pair")
-    return value
-
-
-@dataclass(frozen=True)
-class Track:
-    count: int
-    origin: Fraction
-    period: Fraction
-    holes: tuple
-
-    @classmethod
-    def parse(cls, data):
-        if not isinstance(data, dict):
-            raise ValueError("expected camera metadata")
-        count = integer(data.get("frames"), "frame count", 1)
-        keys = data.keys() - {"frames", "unavailable"}
-        if keys == {"fps", "start_ms"}:
-            rate = data["fps"]
-            if not isinstance(rate, str) or not re.fullmatch(r"[1-9]\d{0,7}(/[1-9]\d{0,7})?", rate):
-                raise ValueError("fps must be a positive rational string")
-            origin = Fraction(integer(data["start_ms"], "camera start", -(10**12)))
-            period = 1000 / Fraction(rate)
-        elif keys == {"anchors"}:
-            first, last = pair(data["anchors"])
-            a, t = pair(first)
-            b, u = pair(last)
-            integer(a, "first frame", 0, count - 1)
-            integer(b, "second frame", a + 1, count - 1)
-            integer(t, "first anchor", -(10**12))
-            integer(u, "second anchor", t + 1)
-            period = Fraction(u - t, b - a)
-            origin = t - a * period
-        else:
-            raise ValueError("supply fps and start_ms or two anchors")
-        if not 1 <= 1000 / period <= 240:
-            raise ValueError("effective rate must be between 1 and 240 fps")
-        holes = []
-        if not isinstance(data.get("unavailable", []), list):
-            raise ValueError("expected unavailable frame ranges")
-        for span in data.get("unavailable", []):
-            start, end = pair(span)
-            integer(start, "gap start", holes[-1][1] if holes else 0, count - 1)
-            integer(end, "gap end", start + 1, count)
-            holes.append((start, end))
-        return cls(count, origin, period, tuple(holes))
-
-    def frame(self, time):
-        index = (time - self.origin) // self.period
-        if 0 <= index < self.count and not any(a <= index < b for a, b in self.holes):
-            return index
-        return None
-
-    def missing(self, entry, start, end):
-        def offset(frame):
-            return self.origin + frame * self.period - entry
-        gaps = [(start, offset(0)), (offset(self.count), end)]
-        gaps.extend((offset(a), offset(b)) for a, b in self.holes)
-        return [(max(a, start), min(b, end)) for a, b in gaps if max(a, start) < min(b, end)]
 
 
 def shared(start, end, gaps):
@@ -112,7 +42,7 @@ def marker_index(data):
     return tracks, markers
 
 
-def observations(path, lap, track, entry, start, end, at, max_age):
+def observations(path, lap, track, entry, start, end, at, max_age, *, readings=None):
     """Read a replay CSV on this car's session clock, with no interpolation."""
     last_time, last_lap = -1, 0
     sample = brake = None
@@ -137,6 +67,8 @@ def observations(path, lap, track, entry, start, end, at, max_age):
             offset = Fraction(str(t)) * 1000 - entry
             if n != lap or not start <= offset < end:
                 continue
+            if readings is not None:
+                readings.append((offset, speed, pressure))
             if brake is None and pressure > 0:
                 brake = dict(offset_ms=float(offset), frame=track.frame(entry + offset))
             if 0 <= at - offset <= max_age:
@@ -145,51 +77,62 @@ def observations(path, lap, track, entry, start, end, at, max_age):
     return dict(at_cursor=sample, first_positive_brake=brake)
 
 
-def locate(data, lap, corner, cars, before=0, after=0, at=0, telemetry=None, max_age=250):
-    tracks, markers = marker_index(data)
+def locate(data, lap, corner, cars, before=0, after=0, at=0, telemetry=None, max_age=250, *,
+           second_lap=None, samples=None):
+    cameras, markers = marker_index(data)
     integer(before, "pre-roll")
     integer(after, "post-roll")
     integer(max_age, "maximum sample age")
-    if len(cars) != 2 or cars[0] == cars[1]:
-        raise ValueError("select two different cars")
+    laps = [integer(lap, "lap", 1, 1000000),
+            lap if second_lap is None else integer(second_lap, "second lap", 1, 1000000)]
+    if len(cars) != 2 or (cars[0] == cars[1] and laps[0] == laps[1]):
+        raise ValueError("select two different cars or laps")
+    labels = cars if laps[0] == laps[1] else [f"{car}@{n}" for car, n in zip(cars, laps)]
+    tracks = {}
     entries = {}
     durations = {}
-    for car in cars:
-        key = (car, lap, corner)
+    for label, car, n in zip(labels, cars, laps):
+        key = (car, n, corner)
         if key not in markers:
-            raise ValueError(f"no marker for {car}, lap {lap}, {corner}")
+            raise ValueError(f"no marker for {car}, lap {n}, {corner}")
         entry, exit_time = markers[key]
-        entries[car] = entry
-        durations[car] = exit_time - entry
+        tracks[label] = cameras[car]
+        entries[label] = entry
+        durations[label] = exit_time - entry
+        if samples is not None:
+            samples[label] = []
 
     start, end = -before, min(durations.values()) + after
     integer(at, "cursor offset", start, end - 1)
     gaps = []
     views = {}
-    for i, car in enumerate(cars):
+    for i, car in enumerate(labels):
         track, entry = tracks[car], entries[car]
         missing = track.missing(entry, start, end)
         gaps.extend(missing)
-        view = dict(entry_ms=entry, corner_ms=durations[car], effective_fps=str(1000 / track.period),
+        view = dict(entry_ms=entry, corner_ms=durations[car], **track.details(),
                     cursor_frame=track.frame(entry + at),
                     missing_ms=[[float(a), float(b)] for a, b in sorted(missing)])
         if telemetry:
-            view["inputs"] = observations(telemetry[i], lap, track, entry, start, end, at, max_age)
+            view["inputs"] = observations(telemetry[i], laps[i], track, entry, start, end, at, max_age,
+                                          readings=samples[car] if samples is not None else None)
         views[car] = view
 
     spans = shared(start, end, gaps)
     edits = []
     for a, b in spans:
         ranges = {}
-        for car in cars:
+        for car in labels:
             track = tracks[car]
             first = track.frame(entries[car] + a)
-            stop = math.ceil((entries[car] + b - track.origin) / track.period)
+            stop = track.stop(entries[car] + b)
             ranges[car] = [first, stop]
         edits.append(dict(offsets_ms=[float(a), float(b)], frames=ranges))
     report = dict(lap=lap, corner=corner, window_ms=[start, end], cursor_ms=at,
                   cars=views, complete=not gaps, common=edits)
-    return report, [(tracks[c], entries[c]) for c in cars]
+    if laps[0] != laps[1]:
+        report["second_lap"] = laps[1]
+    return report, [(tracks[c], entries[c]) for c in labels]
 
 
 def unique(pairs):
@@ -205,6 +148,7 @@ def main():
     parser.add_argument("lap", type=int)
     parser.add_argument("corner")
     parser.add_argument("cars", nargs=2)
+    parser.add_argument("--second-lap", type=int, help="compare against another lap, even on the same camera")
     parser.add_argument("--before", type=int, default=0)
     parser.add_argument("--after", type=int, default=0)
     parser.add_argument("--at", type=int, default=0, help="cursor relative to entry in ms")
@@ -212,13 +156,21 @@ def main():
     parser.add_argument("--max-age", type=int, default=250)
     parser.add_argument("--video", nargs=2, type=Path, help="local MP4s in car order")
     parser.add_argument("--output", type=Path, help="new paired MP4")
+    parser.add_argument("--review", type=Path, help="write an offline frame audit to a new HTML file")
     args = vars(parser.parse_args())
+    review = args.pop("review")
     videos, target = args.pop("video"), args.pop("output")
     if bool(videos) != bool(target):
         parser.error("--video and --output are used together")
+    if review and videos:
+        parser.error("run the review separately from MP4 rendering")
     try:
         data = json.loads(args.pop("index").read_bytes(), object_pairs_hook=unique)
-        report, sources = locate(data, **args)
+        samples = {} if review else None
+        report, sources = locate(data, samples=samples, **args)
+        if review:
+            from review import write_review
+            report["output_audit"] = write_review(review, report, sources, samples, args["max_age"])
         if videos:
             if not report["complete"]:
                 raise ValueError("cannot render across missing video")

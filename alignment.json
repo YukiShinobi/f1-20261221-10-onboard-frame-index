@@ -1,0 +1,7 @@
+{
+  "cars": {"A": {"start_ms": 0}, "B": {"start_ms": 100}},
+  "corners": [
+    {"car": "A", "lap": 1, "corner": "T3", "entry_ms": 500, "exit_ms": 1000},
+    {"car": "B", "lap": 1, "corner": "T3", "entry_ms": 700, "exit_ms": 1300}
+  ]
+}

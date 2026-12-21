@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Onboard | Frame review</title>
+<style>
+:root{color-scheme:dark;--rose:#ff5079;--muted:#c8b9ba;--paper:#fff6eb;--wine:#68132f}
+*{box-sizing:border-box}
+body{margin:auto;max-width:960px;padding:4vw 20px;background:#100c0f;color:var(--paper);font:16px/1.5 system-ui;overflow-wrap:anywhere}
+header,.tools,.line{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
+header{border-bottom:1px solid #603444;padding-bottom:15px}
+header,b,output,.mono{font:600 .84rem ui-monospace,monospace;letter-spacing:.06em}
+header span:first-child,b,output{color:var(--rose)}
+h1,h2,p{margin:0}h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.15;letter-spacing:-.045em;margin:25px 0 10px}
+p,small{color:var(--muted)}button{color:inherit;border:1px solid #774054;border-radius:5px;padding:.55em .85em;background:#24171d;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{background:var(--wine);outline:1px solid var(--rose)}
+button:disabled{opacity:.4;cursor:default}
+.tools{margin:23px 0 10px}output{font-size:1.45rem;letter-spacing:0}
+input{width:100%;margin:12px 0;accent-color:var(--rose);cursor:ew-resize}
+#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+article{border-top:3px solid var(--rose);padding:18px;background:#1c1418;display:grid;align-content:start;gap:13px;min-width:0}
+.strip{display:flex;position:relative;height:26px;background:#100c0f}
+.strip span{flex:1;min-width:0;background:#74515b}
+.strip .wrong,.strip .omitted{background:var(--rose)}
+.strip .unsupported,.strip .gap{background:repeating-linear-gradient(120deg,var(--wine) 0 4px,#ffc5bf 4px 6px)}
+i{position:absolute;top:-5px;bottom:-5px;border-left:2px solid white;box-shadow:0 0 0 1px black}
+strong{font-size:1.85rem;letter-spacing:-.035em}
+hr{border:0;border-top:1px solid #56313f;margin:20px 0}
+@media(max-width:640px){#cards{grid-template-columns:1fr}body{padding:18px 14px}.tools{gap:7px}button{font-size:.9rem}}
+</style>
+<header><span>ONBOARD / FRAME REVIEW</span><span id="session"></span></header>
+<h1 id="headline"></h1>
+<p id="verdict"></p>
+<div class="tools">
+  <output id="time" for="seek"></output>
+  <div><button id="prev" aria-label="Previous instant">←</button>
+  <button id="zero">Corner entry</button>
+  <button id="next" aria-label="Next instant">→</button></div>
+</div>
+<input id="seek" type="range" min="0" aria-label="Time relative to each car's entry">
+<div class="line mono"><span id="start"></span><span id="mode"></span><span id="end"></span></div>
+<section id="cards" aria-label="Camera clocks"></section>
+<template id="card">
+<article>
+  <div class="line"><h2></h2><b></b></div>
+  <div class="strip" aria-hidden="true"><i></i></div>
+  <small class="stats"></small>
+  <div class="line"><strong></strong><span class="uniform"></span></div>
+  <p class="reading"></p>
+  <button class="brake"></button>
+  <small class="detail"></small>
+</article>
+</template>
+<p>Each strip runs from left to right at 25 Hz. Rose marks a different frame choice, stripes mark missing video and muted blocks mark agreement. A white line follows the selected time.</p>
+<hr>
+<p id="method"></p>
+<script id="payload" type="application/json">/*AUDIT*/</script>
+<script>
+const byId = id => document.getElementById(id);
+const d = JSON.parse(byId('payload').textContent);
+const [start,end] = d.window;
+const ms = n => (n>0?'+':'') + Number(n.toFixed(3)) + ' ms';
+const frame = f => f===null?'Gap':'#'+f;
+const seek = byId('seek');
+seek.max = d.offsets.length-1;
+byId('session').textContent = (d.second_lap?'LAPS '+d.lap+' + '+d.second_lap:'LAP '+d.lap)+' / '+d.corner;
+byId('headline').textContent = d.complete?'Both cameras cover the window.':'Part of the pair is missing.';
+byId('verdict').textContent = (d.complete?'Coverage check passed.':'Paired export blocked. Check the striped intervals below.')+
+  ' Compare the indexed frame with the estimate from evenly spaced frames.';
+byId('start').textContent = ms(start);
+byId('end').textContent = ms(end)+' (end excluded)';
+byId('method').textContent = 'Local index only · No footage embedded. The uniform estimate spreads the same frames across the full recording, retaining declared holes. Counts use only the '+d.grid.length+' output instants per car. Extra stops show entry, the query cursor and first observed braking. Measurements expire after '+d.max_age+' ms. A positive sample cannot establish exact pedal onset.';
+const cards = d.cameras.map(c=>{
+  const el = byId('card').content.firstElementChild.cloneNode(true);
+  const q = selector=>el.querySelector(selector);
+  q('h2').textContent = 'Car '+c.name;
+  const stats = d.summary.cameras[c.name];
+  q('.stats').textContent = (stats.wrong+stats.omitted)+' different · '+stats.unsupported+' unsupported estimates · '+stats.gap+' shared gaps';
+  for(const j of d.grid){
+    const cell=document.createElement('span');
+    cell.className=c.points[j].kind;
+    q('.strip').append(cell);
+  }
+  const button=q('.brake');
+  button.disabled=!c.brake;
+  button.textContent=c.brake?'First brake · '+ms(c.brake.offset_ms):'No positive brake sample';
+  button.onclick=()=>show(c.brake.stop);
+  const brake=c.brake;
+  q('.detail').textContent=(brake?brake.frame===null?'Brake sample falls in a gap. ':brake.on_grid?'Brake image falls on the output grid. ':'25 Hz skips the brake image. ':'')+
+    (c.gaps.length?'Missing '+c.gaps.slice(0,3).map(([a,b])=>ms(a)+' to '+ms(b)).join(', ')+(c.gaps.length>3?' …':''):'');
+  byId('cards').append(el);
+  return q;
+});
+function show(j){
+  seek.value=j;
+  const t=d.offsets[j];
+  byId('time').textContent=ms(t);
+  seek.setAttribute('aria-valuetext',ms(t));
+  byId('mode').textContent=d.grid.includes(j)?'25 Hz grid':'Extra stop';
+  byId('prev').disabled=j===0;
+  byId('next').disabled=j===d.offsets.length-1;
+  cards.forEach((q,i)=>{
+    const p=d.cameras[i].points[j],s=p.sample;
+    q('i').style.left=(100*(t-start)/(end-start))+'%';
+    q('b').textContent=p.kind.toUpperCase();
+    q('strong').textContent=frame(p.actual);
+    q('.uniform').textContent='Uniform '+frame(p.estimate);
+    q('.reading').textContent=s?s.speed+' km/h · '+s.brake+'% brake · '+Number(s.age.toFixed(3))+' ms old':'No fresh telemetry';
+  });
+}
+seek.oninput=()=>show(+seek.value);
+byId('prev').onclick=()=>show(+seek.value-1);
+byId('next').onclick=()=>show(+seek.value+1);
+byId('zero').onclick=()=>show(d.entry);
+show(d.cursor);
+</script>
+</html>

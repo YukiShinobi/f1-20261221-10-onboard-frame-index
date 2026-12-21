@@ -1,0 +1,36 @@
+name: Onboard comparison
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the local video tools
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+      - run: python3 -m unittest -v
+      - uses: actions/checkout@v4
+        with:
+          repository: YukiShinobi/Live-telemetry-system
+          ref: b12b3c4cdac4212894ef40b85a14eae5e48d1684
+          path: local-data/replay
+          persist-credentials: false
+      - run: python3 check_replay.py local-data/replay
+      - name: Check the offline review in Chrome
+        run: |
+          python3 onboard.py synthetic-vfr.json 1 T3 A B --before 500 --after 100 --telemetry car-a.csv car-b.csv --review local-data/corner.html
+          npm install --ignore-scripts --no-save --package-lock=false playwright@1.62.1
+          CHROME_PATH=/usr/bin/google-chrome node check_browser.cjs local-data/corner.html
