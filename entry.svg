@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="850" height="214" viewBox="0 0 850 214" role="img" aria-label="First positive brake samples relative to entry">
+ <rect width="850" height="214" rx="12" fill="#120d11"/>
+ <g font-family="sans-serif" fill="#fff5eb" font-size="17">
+  <text x="24" y="34" font-size="14" letter-spacing="2">TURN 3   /   FIRST POSITIVE BRAKE SAMPLE</text>
+  <path stroke="#721938" stroke-width="12" d="M180 86h600 M180 138h600"/>
+  <path stroke="#fff5eb" stroke-dasharray="4 4" d="M430 53v120"/>
+  <g fill="#ff507d"><circle cx="430" cy="86" r="10"/><circle cx="380" cy="138" r="10"/></g>
+  <text x="24" y="92">A · 25 fps</text><text x="24" y="144">B · 30 fps</text>
+  <text x="451" y="70">Frame 12</text><text x="320" y="119">Frame 15</text>
+  <g text-anchor="middle"><text x="180" y="191">−500 ms</text><text x="430" y="191">Entry · 0 ms</text><text x="780" y="191">+700 ms</text></g>
+ </g>
+</svg>
