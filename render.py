@@ -5,6 +5,8 @@ from pathlib import Path
 from subprocess import PIPE, Popen
 from tempfile import TemporaryDirectory
 
+from media import fingerprint, stamp
+
 WIDTH, HEIGHT, FPS = 640, 360, 25
 FRAME_BYTES = WIDTH * HEIGHT * 3
 
@@ -33,6 +35,15 @@ def render_pair(videos, sources, start, end, target):
         raise ValueError("use a new .mp4 and a window of at most 60 seconds")
     if target.exists():
         raise FileExistsError(f"refusing to replace {target}")
+    if any(track.missing(entry, start, end) for track, entry in sources):
+        raise ValueError("cannot render across missing video")
+    checked = {}
+    for path, (track, _) in zip(videos, sources):
+        expected = getattr(track, "source_sha256", None)
+        if expected is not None:
+            checked[path], actual = fingerprint(path)
+            if actual != expected:
+                raise ValueError("recording differs from the indexed MP4")
     offsets = range(start, end, 1000 // FPS)
     indices = [[track.frame(entry + t) for t in offsets] for track, entry in sources]
     if any(None in seq for seq in indices):
@@ -64,6 +75,8 @@ def render_pair(videos, sources, start, end, target):
             writer.stdin.close()
         if any(p.returncode for p in [*readers, writer]):
             raise ValueError("FFmpeg failed to process the selected sources")
+        if any(stamp(path) != before for path, before in checked.items()):
+            raise ValueError("recording changed during render")
         # Publish the complete file atomically without replacing a concurrent output.
         link(result, target)
     return len(offsets)
