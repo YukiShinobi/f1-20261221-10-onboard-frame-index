@@ -1,3 +1,5 @@
+> **Portfolio review — 28 December 2026:** The review uses presentation timestamps instead of uniform frame-rate assumptions: entry is frame 8 rather than estimated frame 12, and another camera shows a stale image despite fresh telemetry. The 56 synthetic camera observations include 36 changed frame choices. Implementation review: [#1](https://github.com/YukiShinobi/f1-20261221-10-onboard-frame-index/pull/1). GitHub Actions passed for the reviewed heads at the time of this documentation update. Review changes are not part of the default branch until integrated.
+
 # Onboard frame index
 
 Find the same corner on two recordings even when their cameras start at different times and run at different frame rates. The index aligns each car to its own corner entry. All included markers and telemetry are synthetic.
